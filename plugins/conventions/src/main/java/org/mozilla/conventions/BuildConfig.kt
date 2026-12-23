@@ -119,29 +119,32 @@ class BuildConfigPlugin : Plugin<Project> {
             description = "Prints inter-project dependencies as JSON"
             val outputFile = File(project.projectDir, "build/printProjectDependencies.json")
 
-            val allDeps = mutableMapOf<String, List<String>>()
-            project.subprojects.forEach { subproject ->
-                val name = subproject.path.removePrefix(":")
-                val deps = mutableSetOf<String>()
+            // SIDERAVEN-HOOK: look the dependencies up when the task runs, not when it is created. Gradle 9 refuses the latter,
+            // and it broke everything that lists all tasks: `gradlew tasks` and importing the project in an IDE.
+            notCompatibleWithConfigurationCache("Resolves the configurations of every project")
+            doLast {
+                val allDeps = mutableMapOf<String, List<String>>()
+                project.subprojects.forEach { subproject ->
+                    val name = subproject.path.removePrefix(":")
+                    val deps = mutableSetOf<String>()
 
-                subproject.configurations
-                    .filter { it.isCanBeResolved }
-                    .forEach { config ->
-                        config.incoming.resolutionResult.allComponents.forEach { component ->
-                            val id = component.id
-                            if (id is ProjectComponentIdentifier) {
-                                val depPath = id.projectPath.removePrefix(":")
-                                if (depPath != name) {
-                                    deps.add(depPath)
+                    subproject.configurations
+                        .filter { it.isCanBeResolved }
+                        .forEach { config ->
+                            config.incoming.resolutionResult.allComponents.forEach { component ->
+                                val id = component.id
+                                if (id is ProjectComponentIdentifier) {
+                                    val depPath = id.projectPath.removePrefix(":")
+                                    if (depPath != name) {
+                                        deps.add(depPath)
+                                    }
                                 }
                             }
                         }
-                    }
 
-                allDeps[name] = deps.sorted()
-            }
+                    allDeps[name] = deps.sorted()
+                }
 
-            doLast {
                 val json = groovy.json.JsonOutput.toJson(allDeps)
                 outputFile.parentFile.mkdirs()
                 outputFile.writeText(json)
