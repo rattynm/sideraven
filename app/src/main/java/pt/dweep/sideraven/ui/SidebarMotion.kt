@@ -84,8 +84,12 @@ internal val LocalSidebarMotion = staticCompositionLocalOf { SidebarMotion(Anima
 /**
  * Animates height changes only; width follows the constraints at once, so it is safe inside the
  * Sidebar's own width animation (Persistent and Collapsed Mode swap whole regions mid-change).
+ * [fromBottom] keeps the content's bottom still while the height changes, for what sits at the bottom.
  */
-internal fun Modifier.animateHeight(spec: FiniteAnimationSpec<Float>): Modifier =
+internal fun Modifier.animateHeight(
+    spec: FiniteAnimationSpec<Float>,
+    fromBottom: Boolean = false,
+): Modifier =
     composed {
         val scope = rememberCoroutineScope()
         val height = remember { Animatable(-1f) }
@@ -100,7 +104,7 @@ internal fun Modifier.animateHeight(spec: FiniteAnimationSpec<Float>): Modifier 
                 scope.launch { if (first) height.snapTo(target) else height.animateTo(target, spec) }
             }
             val shown = if (height.value < 0f) placeable.height else height.value.roundToInt()
-            layout(placeable.width, shown) { placeable.place(0, 0) }
+            layout(placeable.width, shown) { placeable.place(0, if (fromBottom) shown - placeable.height else 0) }
         }
     }
 

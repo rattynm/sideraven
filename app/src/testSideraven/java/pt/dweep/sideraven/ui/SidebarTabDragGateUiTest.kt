@@ -121,12 +121,17 @@ class SidebarTabDragGateUiTest {
     }
 
     @Test
-    fun `a tab dragged out of a revealed Auto-Hide overlay resolves content instead of being blocked (ticket 45)`() {
+    fun `a tab dragged out of a revealed Auto-Hide overlay resolves content instead of being blocked (ticket 45)`() = dragOutOfRevealed(SidebarMode.AutoHide)
+
+    @Test
+    fun `Collapsed, widened over the page - a tab dragged out resolves content`() = dragOutOfRevealed(SidebarMode.Collapsed)
+
+    private fun dragOutOfRevealed(mode: SidebarMode) {
         val listener = FakeSplitListener()
         SplitPanes.active = listener
         val intents = mutableListOf<SidebarIntent>()
         val captures = mutableListOf<Boolean>()
-        render(intents, state.copy(mode = SidebarMode.AutoHide, isRevealed = true), captures)
+        render(intents, state.copy(mode = mode, isRevealed = true), captures)
 
         composeRule.onNodeWithContentDescription("Old tab").performTouchInput {
             down(center)
@@ -154,12 +159,17 @@ class SidebarTabDragGateUiTest {
     }
 
     @Test
-    fun `a tab dragged out of a revealed overlay and back inside keeps the Sidebar open (ticket 45)`() {
+    fun `a tab dragged out of a revealed overlay and back inside keeps the Sidebar open (ticket 45)`() = dragOutAndBack(SidebarMode.AutoHide)
+
+    @Test
+    fun `Collapsed, widened over the page - a tab dragged out and back keeps it open`() = dragOutAndBack(SidebarMode.Collapsed)
+
+    private fun dragOutAndBack(mode: SidebarMode) {
         val listener = FakeSplitListener()
         SplitPanes.active = listener
         val intents = mutableListOf<SidebarIntent>()
         val captures = mutableListOf<Boolean>()
-        render(intents, state.copy(mode = SidebarMode.AutoHide, isRevealed = true), captures)
+        render(intents, state.copy(mode = mode, isRevealed = true), captures)
 
         composeRule.onNodeWithContentDescription("Old tab").performTouchInput {
             down(center)

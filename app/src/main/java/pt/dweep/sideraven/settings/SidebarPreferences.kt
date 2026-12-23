@@ -361,14 +361,14 @@ object SidebarPreferences {
             SidebarMode.AutoHide -> R.string.sideraven_mode_autohide
         }
 
-    private fun captionFor(mode: SidebarMode): Int =
+    internal fun captionFor(mode: SidebarMode): Int =
         when (mode) {
             SidebarMode.Persistent -> R.string.sideraven_mode_persistent_caption
             SidebarMode.Collapsed -> R.string.sideraven_mode_collapsed_caption
             SidebarMode.AutoHide -> R.string.sideraven_mode_autohide_caption
         }
 
-    private fun pictureFor(
+    internal fun pictureFor(
         mode: SidebarMode,
         right: Boolean,
     ): Int =

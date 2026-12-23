@@ -13,6 +13,8 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.heading
@@ -47,6 +49,7 @@ import androidx.compose.material3.rememberTooltipState
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -257,6 +260,7 @@ import pt.dweep.sideraven.listScrollTarget
 import pt.dweep.sideraven.mediaProgress
 import pt.dweep.sideraven.trayNeedsReset
 import pt.dweep.sideraven.theme.SideravenMotion
+import pt.dweep.sideraven.settings.SidebarPreferences
 import pt.dweep.sideraven.ui.menu.SideravenMenu
 import pt.dweep.sideraven.ui.menu.SideravenMenuDivider
 import pt.dweep.sideraven.ui.menu.SideravenMenuExpandableItem
@@ -606,6 +610,7 @@ object SidebarTestTag {
     const val SCRIM = "sidebar.scrim"
     const val OVERLAY_PANEL = "sidebar.overlayPanel"
     const val SWIPE_ZONE = "sidebar.swipeZone"
+    const val MODE_MENU = "sidebar.modeMenu"
     const val CONTEXT_MENU = "sidebar.contextMenu"
     const val ESSENTIALS = "sidebar.essentials"
     const val ESSENTIAL = "sidebar.essential"
@@ -703,7 +708,8 @@ internal val LocalMediaPosition = compositionLocalOf<StateFlow<MediaSession.Posi
  * content, or before it shrinks — so the web page isn't re-laid out every frame. Switching to
  * Auto-Hide slides the docked Sidebar out to the left as the content takes the width.
  *
- * Auto-Hide: the Sidebar is revealed over the Content Area with a Scrim. [onOverlayActiveChanged]
+ * Auto-Hide slides the full Sidebar over the Content Area with a Scrim; Collapsed widens its strip
+ * over it the same way, without changing the docked width. [onOverlayActiveChanged]
  * tells the host to let this view cover the content while the overlay is on screen.
  */
 @Composable
@@ -753,10 +759,19 @@ fun SidebarContent(
                 onStateChanged = onDragStateChanged,
                 onTuckChanged = { dragTucked = it },
             )
+        // A pull from the edge or the Collapsed strip: the Sidebar comes out with the finger.
+        val pull = remember { RevealPull() }
+        val density = LocalDensity.current
+        // On a narrow phone the tray leaves the page a margin to tap, whatever width was chosen.
+        val trayWidth = minOf(state.width.dp.dp, LocalConfiguration.current.screenWidthDp.dp - TRAY_PAGE_MARGIN)
+        val panelWidthPx = with(density) { trayWidth.toPx() }
         DockedSidebar(
             state = state,
             onIntent = onIntent,
             onDockedWidthChanged = onDockedWidthChanged,
+            onOverlayActiveChanged = onOverlayActiveChanged,
+            pull = pull,
+            openWidth = trayWidth,
             dragTucked = dragTucked,
             dragCallbacks = dragCallbacks,
         )
@@ -765,20 +780,13 @@ fun SidebarContent(
         if (state.isVisible && state.mode == SidebarMode.AutoHide && !state.isRevealed) {
             MouseEdgeZone(onReveal = { onIntent(SidebarIntent.Reveal) })
         }
-        // A pull from the edge: the hidden Sidebar comes out with the finger.
-        val pull = remember { RevealPull() }
-        val density = LocalDensity.current
-        // On a narrow phone the tray leaves the page a margin to tap, whatever width was chosen.
-        val trayWidth = minOf(state.width.dp.dp, LocalConfiguration.current.screenWidthDp.dp - TRAY_PAGE_MARGIN)
-        val panelWidthPx = with(density) { trayWidth.toPx() }
         val overshootPx = with(density) { SideravenMotion.TRAY_OVERSHOOT_DP.dp.toPx() }
         // The Auto-Hide tray: the Sidebar and its Flap slide out together, one rigid piece.
         val tray = remember { SidebarTray(panelWidthPx, overshootPx) }
-        // Collapsed Mode's reveal overlay leaves composition with the reveal, cancelling the tray's
-        // slide-out half-way and leaving the Flap inside the page (issue #18). When no animation will
-        // run, snap it home; Auto-Hide keeps its overlay composed, so its own dismissal animates.
-        LaunchedEffect(state.isVisible, state.mode, state.isRevealed) {
-            if (trayNeedsReset(state.isVisible, state.mode, state.isRevealed)) tray.offset.snapTo(-panelWidthPx)
+        // With no overlay composed nothing carries the tray home, which would leave the Flap inside
+        // the page (issue #18): snap it there.
+        LaunchedEffect(state.isVisible, state.mode) {
+            if (trayNeedsReset(state.isVisible, state.mode)) tray.offset.snapTo(-panelWidthPx)
         }
         // Where the Flap sits along the edge; while it's being moved, wherever the finger has it.
         var movingFlap by remember { mutableStateOf<Float?>(null) }
@@ -787,8 +795,8 @@ fun SidebarContent(
         if (state.isVisible && state.showsSwipeZone) {
             SwipeZone(pull = pull, panelWidthPx = panelWidthPx, edge = edge, onReveal = { onIntent(SidebarIntent.Reveal) })
         }
-        // Auto-Hide's overlay; Collapsed Mode also reveals it for the Inactive Tabs Section.
-        if (state.isVisible && (state.mode == SidebarMode.AutoHide || (state.mode == SidebarMode.Collapsed && state.isRevealed))) {
+        // Auto-Hide's overlay. Collapsed Mode has none: the docked Sidebar itself widens over the page.
+        if (state.isVisible && state.mode == SidebarMode.AutoHide) {
             AutoHideOverlay(
                 state = state,
                 onIntent = onIntent,
@@ -799,7 +807,7 @@ fun SidebarContent(
                 tucked = dragTucked,
                 dragCallbacks = dragCallbacks,
             )
-        } else {
+        } else if (!state.isVisible || state.mode == SidebarMode.Persistent) {
             LaunchedEffect(Unit) { onOverlayActiveChanged(false) }
         }
         // On top of everything: the tray's handle, at the edge while hidden and on the Sidebar's
@@ -843,28 +851,80 @@ private fun DockedSidebar(
     state: SidebarUiState,
     onIntent: (SidebarIntent) -> Unit,
     onDockedWidthChanged: (Dp) -> Unit,
+    onOverlayActiveChanged: (Boolean) -> Unit,
+    pull: RevealPull,
+    openWidth: Dp,
     dragTucked: Boolean,
     dragCallbacks: DragCallbacks,
 ) {
     val targetWidth = sidebarWidth(state.mode.takeIf { state.isVisible }, state.width)
     val dir = LocalSidebarSide.current.dir
-    val width = remember { Animatable(targetWidth.value) }
+    val density = LocalDensity.current
+    val motion = LocalSidebarMotion.current
+    // Collapsed Mode's reveal: this same Sidebar widens from the strip to [openWidth] over the page,
+    // which keeps the strip's inset throughout.
+    val strip = CollapsedSidebarWidth.value
+    val open = openWidth.value
+    val collapsed = state.isVisible && state.mode == SidebarMode.Collapsed
+    val revealed = collapsed && state.isRevealed
+    val width = remember { Animatable(if (revealed) open else targetWidth.value) }
+    // From the first pixel of a pull or reveal until it is back to the strip.
+    var overPage by remember { mutableStateOf(revealed) }
+    // A tab dragged out of the open Sidebar tucks it back to the strip by clipping what's drawn: its
+    // layout stays, so the dragged row and its pointer aren't disturbed. Infinite while not tucked.
+    val tuck = remember { Animatable(Float.POSITIVE_INFINITY) }
+
+    fun openness() = ((minOf(width.value, tuck.value) - strip) / (open - strip)).coerceIn(0f, 1f)
+    // What's left of the Scrim when the reveal ends by changing mode instead of closing.
+    val dim = remember { Animatable(0f) }
+    // The finger's speed (dp/s, inward) when a swipe let go to close; the closing carries it on.
+    val closeVelocity = remember { floatArrayOf(0f) }
     // Horizontal offset used to slide the docked Sidebar out to (and in from) Auto-Hide.
     val slide = remember { Animatable(0f) }
     val lastVisibleMode = remember { mutableStateOf(state.mode.takeIf { state.isVisible }) }
     val currentOnDockedWidthChanged by rememberUpdatedState(onDockedWidthChanged)
+    val currentOnOverlayActiveChanged by rememberUpdatedState(onOverlayActiveChanged)
+    val currentRevealed by rememberUpdatedState(revealed)
     // Keyboard mode changes snap: keyboard actions never animate. Nor does anything below Full motion.
     val spec: AnimationSpec<Float> =
-        if (state.animateModeChanges && LocalSidebarMotion.current.moves) {
+        if (state.animateModeChanges && motion.moves) {
             tween(SideravenMotion.MODE_CHANGE_MS, easing = SideravenMotion.EaseOutStrong)
         } else {
             snap()
         }
 
-    LaunchedEffect(targetWidth, state.mode, state.isVisible) {
+    LaunchedEffect(targetWidth, state.mode, state.isVisible, revealed, open) {
         val target = targetWidth.value
         val previousMode = lastVisibleMode.value
         lastVisibleMode.value = state.mode.takeIf { state.isVisible }
+        if (revealed) {
+            overPage = true
+            currentOnDockedWidthChanged(targetWidth)
+            currentOnOverlayActiveChanged(true)
+            // Let go mid-pull, it carries on at the finger's speed; otherwise the usual growth.
+            val fling = with(density) { pull.releaseVelocity.toDp().value }.also { pull.releaseVelocity = 0f }
+            if (fling > 0f) {
+                width.animateTo(open, motion.springSettle(), fling)
+            } else {
+                width.animateTo(open, motion.move(SideravenMotion.REVEAL_MS))
+            }
+            return@LaunchedEffect
+        }
+        if (overPage && !collapsed) dim.snapTo(openness())
+        if (tuck.value < width.value) width.snapTo(tuck.value)
+        tuck.snapTo(Float.POSITIVE_INFINITY)
+        if (overPage && collapsed) {
+            val fling = closeVelocity[0].also { closeVelocity[0] = 0f }
+            if (fling < 0f) {
+                width.animateTo(strip, motion.springSettle(), fling)
+            } else {
+                width.animateTo(strip, motion.move(SideravenMotion.DISMISS_MS))
+            }
+            overPage = false
+            currentOnOverlayActiveChanged(false)
+            return@LaunchedEffect
+        }
+        overPage = false
         when {
             width.value == target -> currentOnDockedWidthChanged(targetWidth)
             // Docked -> Auto-Hide: content takes the width, the Sidebar slides out left.
@@ -895,25 +955,129 @@ private fun DockedSidebar(
                 width.animateTo(target, spec)
             }
         }
+        // Auto-Hide's own overlay reports for itself.
+        if (state.mode != SidebarMode.AutoHide) currentOnOverlayActiveChanged(false)
+    }
+    LaunchedEffect(overPage) { if (!overPage) dim.animateTo(0f, motion.fade(SideravenMotion.MODE_CHANGE_MS)) }
+
+    // A pull from the strip widens it with the finger; let go short of opening, it settles back.
+    // Below Full motion nothing moves with the finger: past the threshold it simply opens.
+    LaunchedEffect(pull, collapsed, open, motion) {
+        if (!collapsed || !motion.moves) return@LaunchedEffect
+        snapshotFlow { pull.pulling to pull.px }.collectLatest { (pulling, px) ->
+            if (currentRevealed) return@collectLatest
+            if (pulling) {
+                overPage = true
+                currentOnOverlayActiveChanged(true)
+                width.snapTo((strip + with(density) { px.toDp().value }).coerceAtMost(open))
+            } else if (overPage) {
+                width.animateTo(strip, motion.springSettle())
+                overPage = false
+                currentOnOverlayActiveChanged(false)
+            }
+        }
+    }
+
+    LaunchedEffect(dragTucked, revealed) {
+        if (!revealed) return@LaunchedEffect
+        if (dragTucked) {
+            tuck.snapTo(width.value)
+            tuck.animateTo(strip, motion.move(SideravenMotion.DISMISS_MS))
+        } else if (tuck.value.isFinite()) {
+            tuck.animateTo(width.value, motion.move(SideravenMotion.REVEAL_MS))
+            tuck.snapTo(Float.POSITIVE_INFINITY)
+        }
+    }
+
+    if (collapsed) {
+        PredictiveBackHandler(enabled = revealed) { progress ->
+            try {
+                progress.collect { event -> if (motion.moves) width.snapTo(open + (strip - open) * event.progress) }
+                onIntent(SidebarIntent.Dismiss)
+            } catch (e: CancellationException) {
+                width.animateTo(open, motion.move(SideravenMotion.REVEAL_MS))
+                throw e
+            }
+        }
     }
 
     // Only the 0 / non-0 transition is read in composition; the per-frame width values stay in
-    // layout and draw, so the Sidebar re-lays out without recomposing its content each frame.
+    // layout and draw.
     val dockedShown by remember { derivedStateOf { width.value != 0f } }
     if (!dockedShown) return
 
-    // 0 at Collapsed width, 1 at Persistent width; read in draw/measure, not in composition.
+    // 0 at Collapsed width, 1 at Persistent (or open) width; read in draw/measure, not in composition.
     val titleAlphaState =
-        remember(state.width, state.mode) {
-            derivedStateOf { sidebarTitleAlpha(width.value, state.mode, state.width.dp.toFloat()) }
+        remember(state.width, state.mode, open) {
+            derivedStateOf {
+                if (overPage) {
+                    (openness() / OVER_PAGE_TITLES_SHOWN).coerceAtMost(1f)
+                } else {
+                    sidebarTitleAlpha(width.value, state.mode, state.width.dp.toFloat())
+                }
+            }
         }
     // The label layout threshold is a derived Boolean: composition changes only once when it flips.
+    // Over the page it flips before anything moves, so no frame of the widening composes the rows.
     val showLabels by
-        remember(state.width, state.mode) {
-            derivedStateOf { titleAlphaState.value > 0f }
+        remember(titleAlphaState) {
+            derivedStateOf { overPage || titleAlphaState.value > 0f }
         }
 
-    val density = LocalDensity.current
+    val dimmed by remember { derivedStateOf { overPage || dim.value > 0f } }
+    if (dimmed) {
+        val closeLabel = stringResource(R.string.sideraven_close_sidebar)
+        Box(
+            Modifier
+                .fillMaxSize()
+                // Draw-phase read: the Scrim follows the width without recomposing.
+                .graphicsLayer { alpha = if (overPage) openness() else dim.value }
+                .background(Color.Black.copy(alpha = SideravenMotion.SCRIM_ALPHA))
+                .then(
+                    if (revealed) {
+                        Modifier
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClickLabel = closeLabel,
+                            ) { onIntent(SidebarIntent.Dismiss) }
+                            .semantics { contentDescription = closeLabel }
+                    } else {
+                        Modifier
+                    },
+                )
+                .testTag(SidebarTestTag.SCRIM),
+        )
+    }
+
+    val scope = rememberCoroutineScope()
+    val gestures =
+        when {
+            // Arrange Mode needs the strip's touches.
+            !collapsed || state.arranging -> Modifier
+            // Open: a swipe toward the edge narrows it with the finger; past a third, or flung, it closes.
+            revealed ->
+                Modifier.draggable(
+                    orientation = Orientation.Horizontal,
+                    state =
+                        rememberDraggableState { delta ->
+                            val by = with(density) { delta.toDp().value } * dir
+                            // Applied at once, not queued: see [dragsTray].
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) { width.snapTo((width.value + by).coerceIn(strip, open)) }
+                        },
+                    onDragStopped = { velocity ->
+                        val inward = velocity * dir
+                        val inwardDp = with(density) { inward.toDp().value }
+                        if (inward < -DISMISS_FLING_VELOCITY || openness() < 2f / 3f) {
+                            closeVelocity[0] = inwardDp
+                            onIntent(SidebarIntent.Dismiss)
+                        } else {
+                            width.animateTo(open, motion.springSettle(), inwardDp)
+                        }
+                    },
+                )
+            else -> Modifier.revealsFromStrip(pull, with(density) { openWidth.toPx() }) { onIntent(SidebarIntent.Reveal) }
+        }
     CompositionLocalProvider(LocalSidebarSlide provides { with(density) { slide.value.dp.toPx() } * dir }) {
         SidebarPanel(
             state = state,
@@ -921,16 +1085,34 @@ private fun DockedSidebar(
             showLabels = showLabels,
             labelAlpha = { titleAlphaState.value },
             overlayTucked = dragTucked,
+            widened = overPage,
             dragCallbacks = dragCallbacks,
             modifier =
-                Modifier
+                gestures
                     .layout { measurable, constraints ->
+                        // A closing spring may dip past the strip; the Sidebar never does.
+                        val shown = if (overPage) width.value.coerceAtLeast(strip) else width.value
                         val widthPx =
-                            with(density) { width.value.dp.roundToPx() }
+                            with(density) { shown.dp.roundToPx() }
                                 .coerceIn(constraints.minWidth, constraints.maxWidth)
+                        // Over the page the content is laid out once, at the open width, and uncovered as
+                        // the Sidebar widens: a new width each frame would recompose the whole panel.
+                        val contentPx = if (overPage) maxOf(widthPx, with(density) { open.dp.roundToPx() }) else widthPx
                         val placeable =
-                            measurable.measure(constraints.copy(minWidth = widthPx, maxWidth = widthPx))
-                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                            measurable.measure(constraints.copy(minWidth = contentPx, maxWidth = contentPx))
+                        layout(widthPx, placeable.height) { placeable.place(0, 0) }
+                    }
+                    .drawWithContent {
+                        if (overPage) {
+                            val widthPx = width.value.coerceAtLeast(strip).dp.toPx()
+                            val shownPx = minOf(widthPx, tuck.value.dp.toPx())
+                            // The icons are at the left: tucked on the right side, they move to the edge.
+                            translate(left = if (dir > 0f) 0f else widthPx - shownPx) {
+                                clipRect(right = shownPx) { this@drawWithContent.drawContent() }
+                            }
+                        } else {
+                            drawContent()
+                        }
                     }
                     .graphicsLayer { translationX = slide.value.dp.toPx() * dir }
                     .testTag(SidebarTestTag.ROOT),
@@ -1421,6 +1603,9 @@ internal fun flapStep(
 /** Room (dp) the tray always leaves the page on a narrow phone. */
 private val TRAY_PAGE_MARGIN = 56.dp
 
+/** How far Collapsed Mode has widened over the page when its titles have fully faded in. */
+private const val OVER_PAGE_TITLES_SHOWN = 0.6f
+
 /** Fling speed (px/s) that closes the revealed Sidebar, or opens it from the edge, regardless of distance. */
 private const val DISMISS_FLING_VELOCITY = 1000f
 
@@ -1431,7 +1616,81 @@ internal class RevealPull {
 
     /** The finger's inward speed (px/s) when a pull let go to open; the opening carries it on. */
     var releaseVelocity = 0f
+
+    /** The finger lifted at [inward] px/s: past a third of the panel, or flung, it opens; else it settles back. */
+    fun letGo(
+        inward: Float,
+        panelWidthPx: Float,
+        onReveal: () -> Unit,
+    ) {
+        val opens = px > panelWidthPx / 3f || inward > DISMISS_FLING_VELOCITY
+        pulling = false
+        if (opens) {
+            releaseVelocity = inward.coerceAtLeast(0f)
+            onReveal()
+        }
+        px = 0f
+    }
 }
+
+/**
+ * Collapsed Mode's strip widens over the page: a swipe toward the page pulls it wider with the
+ * finger, and a tap on an empty spot opens it. Icons keep their taps, holds and drags; a
+ * swipe toward the edge still closes the tab under it.
+ */
+private fun Modifier.revealsFromStrip(
+    pull: RevealPull,
+    panelWidthPx: Float,
+    onReveal: () -> Unit,
+): Modifier =
+    composed {
+        val dir = LocalSidebarSide.current.dir
+        val currentOnReveal by rememberUpdatedState(onReveal)
+        pointerInput(panelWidthPx, dir) {
+            awaitEachGesture {
+                // The Initial pass comes before the rows see the event: they would claim the swipe
+                // for Swipe to close, which rubber-bands in this direction.
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                var last = down.position
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                    // A hold belongs to the item under it: its menu, or dragging it.
+                    if (!change.pressed || change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) return@awaitEachGesture
+                    val moved = change.position - down.position
+                    when (closeGestureKind(moved.x, moved.y, viewConfiguration.touchSlop)) {
+                        CloseGestureKind.None -> continue
+                        CloseGestureKind.Scroll -> return@awaitEachGesture
+                        CloseGestureKind.Swipe -> if (moved.x * dir < 0f) return@awaitEachGesture
+                    }
+                    change.consume()
+                    last = change.position
+                    break
+                }
+                val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                tracker.addPosition(down.uptimeMillis, down.position)
+                pull.px = 0f
+                pull.pulling = true
+                var lifted = false
+                try {
+                    while (!lifted) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        pull.px = (pull.px + (change.position.x - last.x) * dir).coerceIn(0f, panelWidthPx)
+                        last = change.position
+                        lifted = !change.pressed
+                        change.consume()
+                    }
+                    if (lifted) pull.letGo(tracker.calculateVelocity().x * dir, panelWidthPx, currentOnReveal)
+                } finally {
+                    pull.pulling = false
+                    pull.px = 0f
+                }
+            }
+        }.pointerInput(Unit) {
+            // Icons consume their own touches, so only the space around them gets here.
+            detectTapGestures { currentOnReveal() }
+        }
+    }
 
 /**
  * Drags from the edge pull the hidden Sidebar out with the finger. Let go past a third
@@ -1458,16 +1717,7 @@ private fun Modifier.pullToReveal(
                     tracker.addPosition(change.uptimeMillis, change.position)
                     pull.px = (pull.px + delta * dir).coerceIn(0f, panelWidthPx)
                 },
-                onDragEnd = {
-                    val inward = tracker.calculateVelocity().x * dir
-                    val opens = pull.px > panelWidthPx / 3f || inward > DISMISS_FLING_VELOCITY
-                    pull.pulling = false
-                    if (opens) {
-                        pull.releaseVelocity = inward.coerceAtLeast(0f)
-                        currentOnReveal()
-                    }
-                    pull.px = 0f
-                },
+                onDragEnd = { pull.letGo(tracker.calculateVelocity().x * dir, panelWidthPx, currentOnReveal) },
                 onDragCancel = {
                     pull.pulling = false
                     pull.px = 0f
@@ -1515,6 +1765,8 @@ private fun SidebarPanel(
     overlayTucked: Boolean,
     dragCallbacks: DragCallbacks,
     modifier: Modifier = Modifier,
+    // Collapsed Mode's strip, widened over the page: what sat at the bottom stays there.
+    widened: Boolean = false,
 ) {
     // The frame's geometry, for pieces that paint its gradient aligned to where they sit (45).
     var frameTopInRoot by remember { mutableFloatStateOf(0f) }
@@ -1754,7 +2006,8 @@ private fun SidebarPanel(
         LaunchedEffect(pinnedShown) { if (!pinnedShown) drag.pinnedSection = Rect.Zero }
         // Spaces shown as a Header: one row above the Pinned Tabs, as in the prototype, not down by
         // the controls — the icon row's slot then stays empty and takes no room.
-        val spaceHeader = state.look.spacesShown == SpacesShown.Header && showLabels && state.spaces.isNotEmpty()
+        val headerStyle = state.look.spacesShown == SpacesShown.Header
+        val spaceHeader = headerStyle && showLabels && state.spaces.isNotEmpty() && !widened
         if (spaceHeader) {
             SpaceRow(
                 spaces = state.spaces,
@@ -1808,7 +2061,7 @@ private fun SidebarPanel(
         var rowHeightPx by remember { mutableFloatStateOf(0f) }
         // The row's top in the root, before its slide (ticket 45's aligned gradient).
         var rowTopInRoot by remember { mutableFloatStateOf(0f) }
-        val hideButtons = LocalSidebarLook.current.hideButtonsOnScroll
+        val hideButtons = LocalSidebarLook.current.hideButtonsOnScroll && !widened
         // Where labels show with the setting on, the row rides the list's bottom edge (the overlay
         // below) instead of the flow; the address bar (the sill) stays exactly where it is.
         val overlayRow = hideButtons && showLabels && !state.arranging
@@ -1837,8 +2090,8 @@ private fun SidebarPanel(
             listState.scrollToItem(scrollTarget)
             buttonsShown = 1f
         }
-        // Every Auto-Hide (Compact) reveal lands the same way; Collapsed's reveal is for the
-        // Inactive Tabs Section and leaves the list where the user had it.
+        // Every Auto-Hide (Compact) reveal lands the same way; Collapsed's is the same list getting
+        // wider, so it stays where the user had it.
         LaunchedEffect(state.isRevealed) {
             if (state.isRevealed && state.mode == SidebarMode.AutoHide) {
                 listState.scrollToItem(scrollTarget)
@@ -2746,7 +2999,9 @@ private fun SidebarPanel(
                     SidebarControls(
                         controls = state.controls,
                         showLabels = showLabels,
+                        mode = state.mode,
                         nextMode = state.nextMode,
+                        modes = state.modes,
                         isPrivate = state.isPrivate,
                         chosenLayout = state.chosenLayout,
                         onIntent = onIntent,
@@ -2887,11 +3142,15 @@ private fun SidebarPanel(
         }
 
         val labelsChanged = rememberNewKeys(listOf(showLabels.toString())).isNotEmpty()
+        // The strip's icons stay put when it widens or narrows back: fading them in would blink.
+        val wasWidened = remember { booleanArrayOf(false) }
+        val fadesIn = labelsChanged && !widened && !wasWidened[0]
+        SideEffect { wasWidened[0] = widened }
         androidx.compose.foundation.layout.Column(
-            Modifier.animateHeight(LocalSidebarMotion.current.move(SideravenMotion.MODE_CHANGE_MS, SideravenMotion.EaseInOutStrong)),
+            Modifier.animateHeight(LocalSidebarMotion.current.move(SideravenMotion.MODE_CHANGE_MS, SideravenMotion.EaseInOutStrong), fromBottom = true),
         ) {
         key(showLabels) {
-        FadeInOnEnter(animate = labelsChanged) {
+        FadeInOnEnter(animate = fadesIn) {
         androidx.compose.foundation.layout.Column {
         // The Space icon row (Persistent Mode; Collapsed Mode gets a Space menu).
         // Collapsed Mode: the current Space's icon, opening a menu of Spaces.
@@ -2908,6 +3167,10 @@ private fun SidebarPanel(
                 zenSyncOn = state.zenSyncOn,
                 dropTarget = spaceDropTarget,
                 onIconBounds = { id, bounds -> spaceIconBounds[id] = bounds },
+                // Down here the Header is far from the Pinned Tabs; their own Divider folds them.
+                header = if (widened && headerStyle) SpaceHeaderFold(folded = folded, canFold = false, onToggle = {}) else null,
+                // Lines its icon up with the strip's Space button.
+                modifier = if (widened && headerStyle) Modifier.padding(start = 2.dp, top = 4.dp, bottom = 4.dp) else Modifier,
             )
         }
 
@@ -2918,11 +3181,15 @@ private fun SidebarPanel(
             SidebarControls(
                 controls = state.controls,
                 showLabels = showLabels,
+                mode = state.mode,
                 nextMode = state.nextMode,
+                modes = state.modes,
                 isPrivate = state.isPrivate,
                 chosenLayout = state.chosenLayout,
                 onIntent = onIntent,
                 modifier = rowModifier,
+                stacked = widened || !showLabels,
+                labelAlpha = labelAlpha,
             )
         }
         // With the setting on, the row rides the list's bottom edge above; here only the flow case
@@ -3495,6 +3762,8 @@ private class SidebarControl(
     val iconRes: Int,
     val label: String,
     val testTag: String,
+    /** A menu hanging off the button. */
+    val menu: @Composable () -> Unit = {},
     val onClick: () -> Unit,
 )
 
@@ -3598,14 +3867,14 @@ private fun ArrangeControls(onIntent: (SidebarIntent) -> Unit) {
         iconRes = iconsR.drawable.mozac_ic_arrow_clockwise_24,
         label = stringResource(R.string.sideraven_arrange_reset),
         showLabel = false,
-        labelAlpha = 0f,
+        labelAlpha = { 0f },
         testTag = SidebarTestTag.ARRANGE_RESET,
     ) { onIntent(SidebarIntent.ResetArrangement) }
     ControlRow(
         iconRes = iconsR.drawable.mozac_ic_checkmark_24,
         label = stringResource(R.string.sideraven_arrange_done),
         showLabel = false,
-        labelAlpha = 0f,
+        labelAlpha = { 0f },
         testTag = SidebarTestTag.ARRANGE_DONE,
     ) { onIntent(SidebarIntent.DoneArranging) }
     Spacer(Modifier.height(4.dp))
@@ -3804,7 +4073,7 @@ private fun MediaControls(
     } else {
         Column(Modifier.fillMaxWidth().testTag(SidebarTestTag.MEDIA_CONTROLS)) {
             if (media.canPrevious) {
-                ControlRow(mediaR.drawable.mozac_feature_media_action_previous, previousLabel, showLabel = false, labelAlpha = 0f, testTag = SidebarTestTag.MEDIA_PREVIOUS) {
+                ControlRow(mediaR.drawable.mozac_feature_media_action_previous, previousLabel, showLabel = false, labelAlpha = { 0f }, testTag = SidebarTestTag.MEDIA_PREVIOUS) {
                     onIntent(SidebarIntent.MediaPrevious(media.tabId))
                 }
             }
@@ -3812,13 +4081,13 @@ private fun MediaControls(
                 iconRes = if (media.isPlaying) mediaR.drawable.mozac_feature_media_action_pause else mediaR.drawable.mozac_feature_media_action_play,
                 label = playPauseLabel,
                 showLabel = false,
-                labelAlpha = 0f,
+                labelAlpha = { 0f },
                 testTag = SidebarTestTag.MEDIA_PLAY_PAUSE,
             ) {
                 onIntent(SidebarIntent.MediaPlayPause(media.tabId))
             }
             if (media.canNext) {
-                ControlRow(mediaR.drawable.mozac_feature_media_action_next, nextLabel, showLabel = false, labelAlpha = 0f, testTag = SidebarTestTag.MEDIA_NEXT) {
+                ControlRow(mediaR.drawable.mozac_feature_media_action_next, nextLabel, showLabel = false, labelAlpha = { 0f }, testTag = SidebarTestTag.MEDIA_NEXT) {
                     onIntent(SidebarIntent.MediaNext(media.tabId))
                 }
             }
@@ -3949,18 +4218,24 @@ private fun MediaPlayPauseButton(
 
 /**
  * Sidebar Controls, drawn from [controls] in order. One row of icon buttons sharing the full
- * Sidebar's width (long-press for the name); a column of icons when Collapsed.
+ * Sidebar's width (long-press for the name); a column of icons when Collapsed, which gains their
+ * names when it widens over the page.
  */
 @Composable
 private fun SidebarControls(
     controls: List<SidebarControlKind>,
     showLabels: Boolean,
+    mode: SidebarMode,
     nextMode: SidebarMode?,
+    modes: List<SidebarMode>,
     isPrivate: Boolean,
     chosenLayout: AddressBarLayout,
     onIntent: (SidebarIntent) -> Unit,
     modifier: Modifier = Modifier,
+    stacked: Boolean = !showLabels,
+    labelAlpha: () -> Float = { 1f },
 ) {
+    var modeMenuOpen by remember { mutableStateOf(false) }
     // The Toggle and layout button picture the window with the Sidebar on its own side.
     val onRight = LocalSidebarSide.current.dir < 0
 
@@ -3969,7 +4244,7 @@ private fun SidebarControls(
         right: Int,
     ) = if (onRight) right else left
     // The Collapsed column never shows the layout button: mid mode change it would flash there.
-    val shown = if (showLabels) controls else controls - SidebarControlKind.LayoutButton
+    val shown = if (stacked) controls - SidebarControlKind.LayoutButton else controls
     val buttons =
         shown.mapNotNull { kind ->
             when (kind) {
@@ -3986,15 +4261,24 @@ private fun SidebarControls(
                     SidebarControl(R.drawable.sideraven_ic_synced_tabs_24, stringResource(R.string.sideraven_synced_tabs), kind.testTag) {
                         onIntent(SidebarIntent.OpenSyncedTabs)
                     }
-                // The Toggle's icon pictures the mode it switches to: a wide Sidebar, a narrow one, or a hidden one.
+                // With more than two modes the Toggle opens a menu of them, and pictures the current one.
+                SidebarControlKind.Toggle if modes.size > 2 ->
+                    SidebarControl(
+                        SidebarPreferences.pictureFor(mode, onRight),
+                        stringResource(R.string.sideraven_settings_sidebar_mode),
+                        kind.testTag,
+                        menu = {
+                            ModeMenu(modes, mode, onRight, expanded = modeMenuOpen, onDismiss = { modeMenuOpen = false }) { chosen ->
+                                modeMenuOpen = false
+                                onIntent(SidebarIntent.ChooseMode(chosen))
+                            }
+                        },
+                    ) { modeMenuOpen = true }
+                // Between two modes it switches at once; its icon pictures the mode it switches to.
                 SidebarControlKind.Toggle -> {
                     val target = nextMode ?: return@mapNotNull null
                     SidebarControl(
-                        when (target) {
-                            SidebarMode.Persistent -> sided(R.drawable.sideraven_ic_sidebar_persistent_24, R.drawable.sideraven_ic_sidebar_persistent_right_24)
-                            SidebarMode.Collapsed -> sided(R.drawable.sideraven_ic_sidebar_collapsed_24, R.drawable.sideraven_ic_sidebar_collapsed_right_24)
-                            SidebarMode.AutoHide -> sided(R.drawable.sideraven_ic_sidebar_autohide_24, R.drawable.sideraven_ic_sidebar_autohide_right_24)
-                        },
+                        SidebarPreferences.pictureFor(target, onRight),
                         stringResource(
                             when (target) {
                                 SidebarMode.Persistent -> R.string.sideraven_expand_sidebar
@@ -4020,14 +4304,49 @@ private fun SidebarControls(
                     ) { onIntent(SidebarIntent.ToggleAddressBarLayout) }
             }
         }
-    if (showLabels) {
+    if (!stacked) {
         // Equal shares of the row: fewer buttons, wider touch targets.
         Row(modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
             buttons.forEach { ControlButton(it, Modifier.weight(1f)) }
         }
     } else {
-        buttons.forEach { ControlRow(it.iconRes, it.label, showLabel = false, labelAlpha = 0f, testTag = it.testTag, onClick = it.onClick) }
+        buttons.forEach {
+            Box {
+                ControlRow(it.iconRes, it.label, showLabel = showLabels, labelAlpha = labelAlpha, testTag = it.testTag, onClick = it.onClick)
+                it.menu()
+            }
+        }
         Spacer(Modifier.height(4.dp))
+    }
+}
+
+/** The Toggle's menu: every Sidebar Mode this window can show, the current one ticked. */
+@Composable
+private fun ModeMenu(
+    modes: List<SidebarMode>,
+    current: SidebarMode,
+    onRight: Boolean,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onChoose: (SidebarMode) -> Unit,
+) {
+    SideravenMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag(SidebarTestTag.MODE_MENU),
+    ) {
+        modes.forEach { mode ->
+            val isCurrent = mode == current
+            SideravenMenuItem(
+                text = stringResource(SidebarPreferences.labelFor(mode)),
+                onClick = { onChoose(mode) },
+                leadingIcon = { SideravenMenuIcon(SidebarPreferences.pictureFor(mode, onRight)) },
+                supportingText = stringResource(SidebarPreferences.captionFor(mode)),
+                trailingIcon = if (isCurrent) ({ SideravenMenuIcon(iconsR.drawable.mozac_ic_checkmark_24) }) else null,
+                active = isCurrent,
+                stateDescription = if (isCurrent) stringResource(R.string.sideraven_mode_current) else null,
+            )
+        }
     }
 }
 
@@ -4040,6 +4359,7 @@ private fun ControlButton(
 ) {
     // The share of the row goes on a plain Box: TooltipBox doesn't pass a weight on to the Row.
     Box(modifier) {
+        control.menu()
         TooltipBox(
             positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
             tooltip = { PlainTooltip { Text(control.label) } },
@@ -4072,7 +4392,7 @@ private fun ControlRow(
     iconRes: Int,
     label: String,
     showLabel: Boolean,
-    labelAlpha: Float,
+    labelAlpha: () -> Float,
     testTag: String,
     onClick: () -> Unit,
 ) {
@@ -4102,7 +4422,7 @@ private fun ControlRow(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                modifier = Modifier.graphicsLayer { alpha = labelAlpha },
+                modifier = Modifier.graphicsLayer { alpha = labelAlpha() },
             )
         }
     }

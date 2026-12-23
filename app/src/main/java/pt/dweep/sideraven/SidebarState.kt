@@ -48,7 +48,8 @@ enum class SidebarScreen {
  * @property tabs The Tab List, newest-first.
  * @property mode The Sidebar Mode actually shown (after tier fallback).
  * @property nextMode What the Toggle switches to; null hides the Toggle.
- * @property isRevealed In Auto-Hide Mode, whether the Sidebar is revealed over the content.
+ * @property modes The modes this window can show; with more than two, the Toggle opens a menu of them.
+ * @property isRevealed In Auto-Hide or Collapsed Mode, whether the full Sidebar is revealed over the content.
  * @property showsSwipeZone Whether the Swipe Zone reclaims its strip of the left edge right now.
  * @property essentials The Essentials Section, in display order.
  * @property pinBlock Why "Pin to Essentials" is unavailable right now; null when it's available.
@@ -79,6 +80,7 @@ data class SidebarUiState(
     val tabs: List<SidebarTab>,
     val mode: SidebarMode = SidebarMode.Persistent,
     val nextMode: SidebarMode? = null,
+    val modes: List<SidebarMode> = emptyList(),
     val isRevealed: Boolean = false,
     val showsSwipeZone: Boolean = false,
     val essentials: List<SidebarEssential> = emptyList(),
@@ -202,15 +204,13 @@ data class SidebarMedia(
 val SidebarUiState.framesContent: Boolean get() = isVisible && look.roundedFrame
 
 /**
- * Whether the Auto-Hide tray must snap home instead of animating: Collapsed Mode's reveal overlay
- * leaves composition with the reveal, cancelling the tray's slide-out half-way and leaving the Flap
- * inside the page (issue #18). Auto-Hide keeps the overlay composed, so its own dismissal runs there.
+ * Whether the Auto-Hide tray must snap home instead of animating: outside Auto-Hide its overlay isn't
+ * composed, so nothing carries it home, which would leave the Flap inside the page (issue #18).
  */
 internal fun trayNeedsReset(
     isVisible: Boolean,
     mode: SidebarMode?,
-    revealed: Boolean,
-): Boolean = !isVisible || (mode == SidebarMode.Collapsed && !revealed)
+): Boolean = !isVisible || mode != SidebarMode.AutoHide
 
 /**
  * Where the Tab List lands when it opens (ticket 40): on the active tab's row when it has one;
@@ -778,7 +778,8 @@ fun BrowserState.toSidebarUiState(
             },
         mode = mode,
         nextMode = SidebarMode.next(mode, tier, skipCollapsedInCycle),
-        // Auto-Hide reveals over the content; Collapsed Mode does too, for the Inactive Tabs Section.
+        modes = SidebarMode.available(tier),
+        // Auto-Hide and Collapsed Mode both reveal the full Sidebar over the content.
         isRevealed = (mode == SidebarMode.AutoHide || mode == SidebarMode.Collapsed) && isRevealed,
         // Only in Auto-Hide, only while hidden: elsewhere the whole left edge stays system back.
         showsSwipeZone = mode == SidebarMode.AutoHide && swipeZoneEnabled && !isRevealed,
@@ -922,8 +923,14 @@ sealed interface SidebarIntent {
     /** The Toggle was tapped: switch to the next Sidebar Mode. */
     data object ToggleMode : SidebarIntent
 
+    /** A mode was picked from the Toggle's menu. */
+    data class ChooseMode(val mode: SidebarMode) : SidebarIntent
+
     /** Ctrl+Shift+S: switch to the next Sidebar Mode, instantly. */
     data object KeyboardToggleMode : SidebarIntent
+
+    /** Ctrl+Alt+S: reveal the full Sidebar over the content (Auto-Hide and Collapsed), or dismiss it. */
+    data object KeyboardToggleReveal : SidebarIntent
 
     /** Ctrl+1…9: select the Essential at [index]. */
     data class SelectEssentialAt(val index: Int) : SidebarIntent
@@ -1012,7 +1019,7 @@ sealed interface SidebarIntent {
     /** "Close all inactive" from the section header. */
     data object CloseAllInactive : SidebarIntent
 
-    /** Reveal the Auto-Hide Sidebar (Sidebar Button, Swipe Zone, pointer at the edge). */
+    /** Reveal the full Sidebar over the content: Auto-Hide (Flap, Swipe Zone, pointer at the edge) or Collapsed (swipe or tap on the strip). */
     data object Reveal : SidebarIntent
 
     /** Dismiss the revealed Sidebar (Scrim tap, back, swiping the Sidebar left). */
@@ -1320,6 +1327,12 @@ class SidebarIntentHandler(
                 dismissIfRevealed(state)
                 state.nextMode?.let(setChosenMode)
             }
+            is SidebarIntent.ChooseMode -> {
+                setAnimateModeChanges(true)
+                dismissIfRevealed(state)
+                setChosenMode(intent.mode)
+            }
+            SidebarIntent.KeyboardToggleReveal -> if (state.isRevealed) setRevealed(false) else reveal(state)
             SidebarIntent.KeyboardToggleMode -> {
                 setAnimateModeChanges(false)
                 dismissIfRevealed(state)
@@ -1384,7 +1397,11 @@ class SidebarIntentHandler(
             SidebarIntent.ToggleInactiveSection -> state.inactive?.let { setInactiveExpanded(!it.expanded) }
             SidebarIntent.ToggleDesktopTabs -> state.desktopTabs?.let { setDesktopTabsExpanded(!it.expanded) }
             is SidebarIntent.MoveFlap -> setFlapPosition(intent.position.coerceIn(0f, 1f))
-            SidebarIntent.StartArranging -> if (state.mode == SidebarMode.Collapsed) setArranging(true)
+            SidebarIntent.StartArranging ->
+                if (state.mode == SidebarMode.Collapsed) {
+                    dismissIfRevealed(state)
+                    setArranging(true)
+                }
             SidebarIntent.DoneArranging -> setArranging(false)
             is SidebarIntent.ArrangeSection -> setArrangedShare(intent.section, intent.share.coerceIn(0f, MAX_ARRANGED_SHARE))
             SidebarIntent.ResetArrangement -> CollapsedSection.entries.forEach { setArrangedShare(it, null) }
@@ -1422,7 +1439,7 @@ class SidebarIntentHandler(
                 }
                 setInactiveExpanded(false)
             }
-            SidebarIntent.Reveal -> if (state.mode == SidebarMode.AutoHide) setRevealed(true)
+            SidebarIntent.Reveal -> reveal(state)
             SidebarIntent.Dismiss -> dismissIfRevealed(state)
             SidebarIntent.OpenMenu -> navigation.openMenu(state.address?.isHome ?: true)
             SidebarIntent.OpenSyncedTabs -> navigation.openSyncedTabs()
@@ -1564,6 +1581,11 @@ class SidebarIntentHandler(
         } else {
             openSpaceHome()
         }
+    }
+
+    /** Persistent is already open, and Arrange Mode works on the strip itself. */
+    private fun reveal(state: SidebarUiState) {
+        if (state.mode != SidebarMode.Persistent && !state.arranging) setRevealed(true)
     }
 
     /** Choosing a destination lands the user straight on it: the revealed Sidebar gets out of the way. */

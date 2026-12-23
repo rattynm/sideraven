@@ -7,6 +7,7 @@ package pt.dweep.sideraven
 import android.content.Context
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.preference.PreferenceManager
 import androidx.preference.SwitchPreferenceCompat
@@ -178,13 +179,15 @@ class SkipCollapsedCycleTest {
     }
 
     @Test
-    fun `GIVEN skip Collapsed on a tablet THEN the Sidebar Toggle renders and sends ToggleMode`() {
+    fun `GIVEN skip Collapsed on a tablet THEN the Sidebar Toggle still offers every mode`() {
         val intents = mutableListOf<SidebarIntent>()
         val state = uiState(SidebarTier.Tablet, chosenMode = SidebarMode.Persistent, skipCollapsed = true)
         composeRule.setContent { SideravenTheme { SidebarContent(state = state, onIntent = { intents += it }) } }
 
         composeRule.onNodeWithTag(SidebarTestTag.TOGGLE).assertExists().performClick()
-        assertEquals(listOf<SidebarIntent>(SidebarIntent.ToggleMode), intents)
+        assertEquals("opening the menu changes nothing", emptyList<SidebarIntent>(), intents)
+        composeRule.onNodeWithText("Collapsed").performClick()
+        assertEquals(listOf<SidebarIntent>(SidebarIntent.ChooseMode(SidebarMode.Collapsed)), intents)
     }
 
     @Test
