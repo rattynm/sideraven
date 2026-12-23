@@ -23,7 +23,8 @@ object SidebarKeyboard {
     @Volatile var visibleEssentials: Int = -1
 
     /**
-     * Maps a key press to a Sidebar intent: Ctrl+Shift+S cycles Sidebar Modes; Ctrl+1…9 selects
+     * Maps a key press to a Sidebar intent: Ctrl+Shift+S cycles Sidebar Modes; Ctrl+Alt+S reveals or
+     * dismisses the full Sidebar over the page (Auto-Hide and Collapsed); Ctrl+1…9 selects
      * Essentials 1–9; Ctrl+L edits the current URL; Ctrl+Alt+Left/Right moves to the previous/next Space (Ctrl+Shift+arrows stay
      * with text fields, where they select words). Anything else (and Essentials that don't
      * exist) is left to Fenix.
@@ -42,6 +43,7 @@ object SidebarKeyboard {
                 shift -> null
                 keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> SidebarIntent.KeyboardSwitchSpace(-1)
                 keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> SidebarIntent.KeyboardSwitchSpace(1)
+                keyCode == KeyEvent.KEYCODE_S -> SidebarIntent.KeyboardToggleReveal
                 else -> null
             }
         }

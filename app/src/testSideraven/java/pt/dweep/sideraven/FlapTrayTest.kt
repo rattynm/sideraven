@@ -11,27 +11,18 @@ import org.junit.Test
 /** Issue #18: the tray must be home whenever no animation will carry it home. */
 class FlapTrayTest {
     @Test
-    fun `GIVEN Collapsed Mode with the reveal closed THEN the tray snaps home`() {
-        assertTrue(trayNeedsReset(isVisible = true, mode = SidebarMode.Collapsed, revealed = false))
+    fun `GIVEN Auto-Hide Mode THEN the overlay carries the tray`() {
+        assertFalse(trayNeedsReset(isVisible = true, mode = SidebarMode.AutoHide))
     }
 
     @Test
-    fun `GIVEN Collapsed Mode with the reveal open THEN the overlay carries the tray`() {
-        assertFalse(trayNeedsReset(isVisible = true, mode = SidebarMode.Collapsed, revealed = true))
-    }
-
-    @Test
-    fun `GIVEN Auto-Hide Mode closed THEN the overlay animates the dismissal`() {
-        assertFalse(trayNeedsReset(isVisible = true, mode = SidebarMode.AutoHide, revealed = false))
-    }
-
-    @Test
-    fun `GIVEN Auto-Hide Mode open THEN the overlay carries the tray`() {
-        assertFalse(trayNeedsReset(isVisible = true, mode = SidebarMode.AutoHide, revealed = true))
+    fun `GIVEN a docked mode THEN the tray snaps home`() {
+        assertTrue(trayNeedsReset(isVisible = true, mode = SidebarMode.Collapsed))
+        assertTrue(trayNeedsReset(isVisible = true, mode = SidebarMode.Persistent))
     }
 
     @Test
     fun `GIVEN the Sidebar hidden THEN the tray snaps home`() {
-        assertTrue(trayNeedsReset(isVisible = false, mode = SidebarMode.Collapsed, revealed = false))
+        assertTrue(trayNeedsReset(isVisible = false, mode = SidebarMode.Collapsed))
     }
 }

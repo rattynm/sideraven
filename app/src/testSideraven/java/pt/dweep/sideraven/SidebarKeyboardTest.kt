@@ -27,6 +27,10 @@ class SidebarKeyboardTest {
     @Test
     fun `THEN Ctrl+Shift+S cycles Sidebar Modes`() {
         assertEquals(SidebarIntent.KeyboardToggleMode, key(KeyEvent.KEYCODE_S, shift = true))
+        assertEquals(
+            SidebarIntent.KeyboardToggleReveal,
+            SidebarKeyboard.intentFor(KeyEvent.KEYCODE_S, ctrl = true, shift = false, alt = true, meta = false, essentialsShown = 0),
+        )
     }
 
     @Test

@@ -245,15 +245,17 @@ To see desktop tabs or send copies to desktop, also set `zen.spaces-sync.normal-
 
 #### The Sidebar
 - **Expanded** keeps the full Sidebar beside the page.
-- **Collapsed** shrinks it to a strip of icons.
+- **Collapsed** shrinks it to a strip of icons. Swipe from the strip toward the page, or tap an empty spot on it, to widen it over the page.
 - **Compact** keeps it out of the way until you pull it from the screen edge or tap its handle. Hold the handle to move it up or down.
 - **On phones:** the Sidebar waits behind a handle at the edge; tap or pull it to open, and hold the handle to slide it up or down.
-- **Choose your mode cycle:** skip Collapsed when cycling modes and the Sidebar button goes straight between Expanded and Compact.
+- **Pick a mode** from the Sidebar's mode button. On phones, which have two modes, it switches between them.
+- **Choose your mode cycle:** skip Collapsed when cycling modes and `Ctrl+Shift+S` goes straight between Expanded and Compact.
 - **Media controls** for the tab playing audio, without leaving the page.
 - Put it on the left or the right, and choose which buttons it shows.
 - Spaces show as a **Header**: the Space's name above its pinned tabs, with a swipe to change Space. Or keep the row of Space icons.
 - In Collapsed, drag to size Essentials and Pinned Tabs (**Arrange sidebar** in the ⋮ menu).
 - `Ctrl+Shift+S` switches between the modes.
+- `Ctrl+Alt+S` opens or closes the full Sidebar over the page, in Collapsed and Compact.
 
 </td>
 <td width="50%" valign="top">

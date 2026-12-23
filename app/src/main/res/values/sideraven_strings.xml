@@ -187,13 +187,15 @@
     <string name="sideraven_settings_sidebar">Sidebar</string>
     <!-- Settings: picks the Sidebar Mode. -->
     <string name="sideraven_settings_sidebar_mode">Sidebar mode</string>
-    <!-- Settings, Mode: skips the icons-only Collapsed mode when cycling modes with the mode button. -->
+    <!-- Settings, Mode: skips the icons-only Collapsed mode when cycling modes with the keyboard shortcut or the main menu entry. -->
     <string name="sideraven_settings_skip_collapsed">Skip Collapsed when cycling modes</string>
-    <string name="sideraven_settings_skip_collapsed_summary">The mode button switches straight between Expanded and Compact.</string>
+    <string name="sideraven_settings_skip_collapsed_summary">Ctrl+Shift+S and the ⋮ menu entry switch straight between Expanded and Compact.</string>
     <!-- Sidebar Mode names, as Zen desktop names them: Persistent Mode is Expanded, Auto-Hide Mode is Compact. -->
     <string name="sideraven_mode_persistent">Expanded</string>
     <string name="sideraven_mode_collapsed">Collapsed</string>
     <string name="sideraven_mode_autohide">Compact</string>
+    <!-- Mode button's menu: TalkBack state of the mode in use. -->
+    <string name="sideraven_mode_current">Current mode</string>
     <!-- Settings: Swipe Zone switch. -->
     <string name="sideraven_settings_swipe_zone">Edge swipe</string>
     <string name="sideraven_settings_swipe_zone_summary">Swipe in from the edge to open the sidebar. The middle of that edge no longer goes back.</string>
